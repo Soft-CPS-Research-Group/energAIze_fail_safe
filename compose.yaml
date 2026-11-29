@@ -1,0 +1,30 @@
+services:
+  fail-safe:
+    image: ${FAIL_SAFE_IMAGE:-energai-ze/fail-safe:dev}
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpus: ${FAIL_SAFE_CPUS:-1}
+    mem_limit: ${FAIL_SAFE_MEMORY:-128m}
+    ports:
+      - "127.0.0.1:${FAIL_SAFE_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: ${FAIL_SAFE_CONFIG:?Set the generated configuration path}
+        target: /etc/energaize/fail-safe.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${FAIL_SAFE_TOKEN_FILE:?Set the site credential file path}
+        target: /run/secrets/fail-safe-token
+        read_only: true
+        bind:
+          create_host_path: false
+      - state:/var/lib/energaize/fail-safe
+
+volumes:
+  state:

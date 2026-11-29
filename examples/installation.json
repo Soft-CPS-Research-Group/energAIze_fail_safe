@@ -1,0 +1,145 @@
+{
+  "schema_version": "installation.v1-draft",
+  "site_id": "bench-site",
+  "revision": "bench-context-1",
+  "timezone": "Europe/Lisbon",
+  "community_id": "bench-rec",
+  "percepta_revision": "bench-applied-1",
+  "runtime_state": "verified",
+  "sources": [
+    {
+      "system": "runtime",
+      "reference": "bench-inventory",
+      "revision": "1"
+    }
+  ],
+  "equipment": [
+    {
+      "equipment_id": "ev1",
+      "kind": "ev_charger",
+      "phases": [
+        "L1"
+      ],
+      "lifecycle_status": "installed",
+      "is_simulated": true
+    },
+    {
+      "equipment_id": "ev2",
+      "kind": "ev_charger",
+      "phases": [
+        "L1"
+      ],
+      "lifecycle_status": "installed",
+      "is_simulated": true
+    }
+  ],
+  "channels": [
+    {
+      "channel_id": "ev1.setpoint",
+      "equipment_id": "ev1",
+      "role": "action",
+      "enabled": true,
+      "access": "write",
+      "meaning": {
+        "quantity": "active_power",
+        "unit": "kW",
+        "value_type": "number",
+        "value_semantics": "command",
+        "positive_direction": "import"
+      },
+      "physical_bounds": {
+        "lower": 0,
+        "upper": 7
+      },
+      "command_decimal_places": 1,
+      "actuator_reference": "bench/ev1"
+    },
+    {
+      "channel_id": "ev1.power",
+      "equipment_id": "ev1",
+      "role": "observation",
+      "enabled": true,
+      "access": "read",
+      "meaning": {
+        "quantity": "active_power",
+        "unit": "kW",
+        "value_type": "number",
+        "value_semantics": "instantaneous",
+        "positive_direction": "import"
+      }
+    },
+    {
+      "channel_id": "ev2.setpoint",
+      "equipment_id": "ev2",
+      "role": "action",
+      "enabled": true,
+      "access": "write",
+      "meaning": {
+        "quantity": "active_power",
+        "unit": "kW",
+        "value_type": "number",
+        "value_semantics": "command",
+        "positive_direction": "import"
+      },
+      "physical_bounds": {
+        "lower": 0,
+        "upper": 7
+      },
+      "command_decimal_places": 1,
+      "actuator_reference": "bench/ev2"
+    },
+    {
+      "channel_id": "ev2.power",
+      "equipment_id": "ev2",
+      "role": "observation",
+      "enabled": true,
+      "access": "read",
+      "meaning": {
+        "quantity": "active_power",
+        "unit": "kW",
+        "value_type": "number",
+        "value_semantics": "instantaneous",
+        "positive_direction": "import"
+      }
+    },
+    {
+      "channel_id": "grid.power",
+      "role": "observation",
+      "enabled": true,
+      "access": "read",
+      "meaning": {
+        "quantity": "active_power",
+        "unit": "kW",
+        "value_type": "number",
+        "value_semantics": "instantaneous",
+        "positive_direction": "import"
+      }
+    },
+    {
+      "channel_id": "grid.l1.power",
+      "role": "observation",
+      "enabled": true,
+      "access": "read",
+      "meaning": {
+        "quantity": "active_power",
+        "unit": "kW",
+        "value_type": "number",
+        "value_semantics": "instantaneous",
+        "positive_direction": "import"
+      }
+    }
+  ],
+  "aggregate_limits": [],
+  "grid_connection": {
+    "phase_type": "three_phase",
+    "import_limit_kw": 9,
+    "export_limit_kw": 0,
+    "phases": [
+      {
+        "phase": "L1",
+        "import_limit_kw": 6,
+        "export_limit_kw": 0
+      }
+    ]
+  }
+}

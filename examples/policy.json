@@ -1,0 +1,26 @@
+{
+  "protection_domain_id": "bench-grid",
+  "rules_revision": "bench-1",
+  "mode": "enforce",
+  "max_dispatch_ttl_ms": 5000,
+  "max_sample_skew_ms": 200,
+  "settling_ms": 100,
+  "actions": [
+    {"channel_id": "ev1.setpoint", "state_observation_id": "ev1.power", "command_uncertainty": 0},
+    {"channel_id": "ev2.setpoint", "state_observation_id": "ev2.power", "command_uncertainty": 0}
+  ],
+  "observations": [
+    {"observation_id": "ev1.power", "source_id": "charger1", "max_age_ms": 2000, "uncertainty": 0},
+    {"observation_id": "ev2.power", "source_id": "charger2", "max_age_ms": 2000, "uncertainty": 0},
+    {"observation_id": "grid.power", "source_id": "meter", "max_age_ms": 2000, "uncertainty": 0},
+    {"observation_id": "grid.l1.power", "source_id": "meter", "max_age_ms": 2000, "uncertainty": 0}
+  ],
+  "limits": [
+    {"rule_id": "grid", "scope": "connection", "unit": "kW", "baseline_kind": "net_meter",
+     "baseline_observation_id": "grid.power", "terms": [
+      {"channel_id": "ev1.setpoint", "factor": 1}, {"channel_id": "ev2.setpoint", "factor": 1}]},
+    {"rule_id": "phase-l1", "scope": "phase", "phase": "L1", "unit": "kW", "baseline_kind": "net_meter",
+     "baseline_observation_id": "grid.l1.power", "terms": [
+      {"channel_id": "ev1.setpoint", "factor": 1}, {"channel_id": "ev2.setpoint", "factor": 1}]}
+  ]
+}
