@@ -67,9 +67,12 @@ An enforced authorization reserves the domain through the latest dispatch time a
 ## Reproduce the checks
 
 ```sh
+python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 examples/smoke_docker.sh
 ```
+
+The [Tests workflow](.github/workflows/tests.yml) runs the unit tests on pushes to `main`, pull requests, and manual runs. It needs no Docker Hub credentials.
 
 The Docker check launches three temporary instances of the same image in parallel, verifies their modes and scope separation over HTTP, measures round-trip latency with persistent state, and cleans up test containers, volumes and files. It uses synthetic equipment and observations.
 
