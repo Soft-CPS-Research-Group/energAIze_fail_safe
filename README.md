@@ -83,3 +83,7 @@ HTTP round trip on an Intel i9-13980HX, Linux amd64, with each container limited
 | `enforce` | 150 | 8.13 ms | 12.52 ms | 16.63 ms |
 
 A separate engine-only run corrected a vector of 32 actuators under four limits in 0.92 ms at p95 over 500 evaluations. That timing excludes HTTP and SQLite. Confirm the end-to-end budget on the selected deployment with actual Percepta traffic and hardware conditions.
+
+## Docker Hub releases
+
+The [release workflow](.github/workflows/release.yml) publishes `calof/energaize-fail-safe` to a private Docker Hub repository. Configure `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` as repository Actions secrets. Run the workflow from a version tag. Use the image digest reported by the workflow for deployment.
