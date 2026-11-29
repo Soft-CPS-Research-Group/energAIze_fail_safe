@@ -74,6 +74,10 @@ examples/smoke_docker.sh
 
 The [Tests workflow](.github/workflows/tests.yml) runs the unit tests on pushes to `main`, pull requests, and manual runs. It needs no Docker Hub credentials.
 
+The stability tests use four synthetic building profiles covering single- and three-phase connections, no export, batteries, PV, EV charging and heat pumps. A deterministic 2,000-cycle test checks every combination of old and effective setpoints for allowed transitions. Other tests cover the 32-actuator limit, signed phase current, concurrent retries across isolated installations, restart recovery and rollback after an injected storage failure.
+
+The compiler requires a control channel's state measurement to belong to the same equipment and represent the same quantity and sign. Net meters must report positive values on import. Validate the real meter placement, phase mapping, measurement uncertainty and timing against installation evidence before using an enforcement policy. Equivalent timestamp offsets are accepted for new retry receipts. Existing receipts still accept exact retries until they expire.
+
 The Docker check launches three temporary instances of the same image in parallel, verifies their modes and scope separation over HTTP, measures round-trip latency with persistent state, and cleans up test containers, volumes and files. It uses synthetic equipment and observations.
 
 ## Local benchmark

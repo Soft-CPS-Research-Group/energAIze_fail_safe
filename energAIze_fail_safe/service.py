@@ -23,6 +23,16 @@ def utc_now():
     return datetime.now(timezone.utc)
 
 
+def request_fingerprints(request, mode):
+    payload = request.model_dump(mode="json")
+    legacy = digest([payload, mode])
+    for field in ("cycle_end", "dispatch_deadline"):
+        payload[field] = getattr(request, field).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    for serialized, observation in zip(payload["observations"], request.observations):
+        serialized["observed_at"] = observation.observed_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return digest([payload, mode]), legacy
+
+
 class FailSafe:
     def __init__(self, config, state, *, clock=utc_now):
         self.config = config
@@ -45,7 +55,10 @@ class FailSafe:
             raise Rejected(409, "revision_mismatch")
         identity = digest([config.site_id, config.protection_domain_id, request.cycle_id,
                            request.proposal.proposal_id, request.context_revision, request.rules_revision, config.mode])
-        fingerprint = digest([request.model_dump(mode="json"), config.mode])
+        try:
+            fingerprint, legacy_fingerprint = request_fingerprints(request, config.mode)
+        except OverflowError as exc:
+            raise Rejected(422, "timestamp_outside_utc_range") from exc
         ttl = timedelta(milliseconds=config.max_dispatch_ttl_ms)
         with self.journal.transaction() as db:
             now = self.clock()
@@ -55,7 +68,7 @@ class FailSafe:
                 raise Rejected(410, "dispatch_window_expired")
             matches = self.journal.find(db, request.cycle_end, request.cycle_id)
             if matches:
-                if len(matches) != 1 or matches[0][0] != fingerprint:
+                if len(matches) != 1 or matches[0][0] not in (fingerprint, legacy_fingerprint):
                     raise Rejected(409, "cycle_conflict")
                 result = EvaluationResult.model_validate_json(matches[0][1])
             else:

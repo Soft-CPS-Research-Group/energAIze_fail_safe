@@ -57,9 +57,14 @@ def compile_configuration(context, policy):
                 or meaning["value_type"] != "number" or meaning["value_semantics"] != "command"
                 or meaning["positive_direction"] in {"unknown", "unspecified"}):
             raise ValueError(f"Runtime has no writable scalar command channel {binding['channel_id']}")
-        state_meaning = channels[binding["state_observation_id"]]["meaning"]
+        state = channels[binding["state_observation_id"]]
+        if state.get("equipment_id") != channel["equipment_id"]:
+            raise ValueError(f"State observation belongs to another equipment for {binding['channel_id']}")
+        state_meaning = state["meaning"]
         if state_meaning["positive_direction"] != meaning["positive_direction"]:
             raise ValueError(f"Command and state sign differ for {binding['channel_id']}")
+        if state_meaning["quantity"] != meaning["quantity"]:
+            raise ValueError(f"Command and state quantity differ for {binding['channel_id']}")
         asset = equipment[channel["equipment_id"]]
         if asset.get("lifecycle_status") in {"planned", "retired"}:
             raise ValueError(f"Equipment {channel['equipment_id']} is not installed")
@@ -85,6 +90,11 @@ def compile_configuration(context, policy):
         source = grid if scope[0] == "connection" else phases[scope[1]]
         if scope[0] == "connection" and scope[2] != "kW":
             raise ValueError("Grid connection must use authoritative active-power bounds")
+        baseline = channels[binding["baseline_observation_id"]]["meaning"]
+        if scope[2] == "kW" and baseline["quantity"] != "active_power":
+            raise ValueError(f"Active-power limit requires an active-power observation for {binding['rule_id']}")
+        if binding["baseline_kind"] == "net_meter" and baseline["positive_direction"] != "import":
+            raise ValueError(f"Net meter must be positive on import for {binding['rule_id']}")
         lower, upper = electrical_bounds(source, scope[2])
         limits.append(with_authority(binding, lower=lower, upper=upper))
     if ("connection", None, "kW") not in covered or None in electrical_bounds(grid, "kW"):
