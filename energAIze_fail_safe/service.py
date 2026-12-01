@@ -146,6 +146,7 @@ class FailSafe:
             outcome=outcome,
             verified=verified,
             dispatch_authorized=config.mode == "enforce" and verified,
+            actuator_targets={a.channel_id: a.actuator_reference for a in config.actions if a.actuator_reference},
             effective_actions=actions,
             hypothetical_actions=hypothetical,
             reasons=reasons,

@@ -52,6 +52,7 @@ class ObservationRule(Contract):
 
 
 class ActionRule(Contract):
+    actuator_reference: Name | None = None
     channel_id: Name
     equipment_id: Name
     unit: Unit
@@ -234,6 +235,7 @@ class EvaluationResult(Contract):
     outcome: Outcome
     verified: bool
     dispatch_authorized: bool
+    actuator_targets: dict[Name, Name] = Field(default_factory=dict)
     effective_actions: list[Action] | None
     hypothetical_actions: list[Action] | None = None
     reasons: list[Reason]

@@ -103,7 +103,7 @@ def compile_configuration(context, policy):
         asset = equipment[channel["equipment_id"]]
         if asset.get("lifecycle_status") != "installed":
             raise ValueError(f"Equipment {channel['equipment_id']} is not installed")
-        actions.append(with_authority(binding, equipment_id=channel["equipment_id"], unit=meaning["unit"],
+        actions.append(with_authority(binding, actuator_reference=target, equipment_id=channel["equipment_id"], unit=meaning["unit"],
                                       bounds=channel["physical_bounds"], phases=asset["phases"],
                                       decimal_places=channel["command_decimal_places"]))
     for binding in policy["observations"]:
