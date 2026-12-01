@@ -36,6 +36,9 @@ IMPORT_SIGN = {"import": 1, "charge": 1, "consumption": 1,
                "export": -1, "discharge": -1, "production": -1, "generation": -1}
 
 
+POWER_COMMANDS = {"active_power", "active_power_setpoint", "power_setpoint"}
+
+
 def validate_meter(binding, channel):
     meaning = channel["meaning"]
     if meaning["quantity"] != "active_power" or meaning["unit"] != "kW":
@@ -53,7 +56,7 @@ def validate_factors(binding, channels, equipment):
         channel = channels[term["channel_id"]]
         meaning = channel["meaning"]
         sign = IMPORT_SIGN.get(meaning["positive_direction"])
-        if meaning["quantity"] != "active_power" or meaning["unit"] != "kW" or sign is None:
+        if meaning["quantity"] not in POWER_COMMANDS or meaning["unit"] != "kW" or sign is None:
             raise ValueError(f"Unverified electrical contribution of {channel['channel_id']}")
         if binding["scope"] == "phase" and len(equipment[channel["equipment_id"]]["phases"]) != 1:
             raise ValueError(f"Multi-phase action requires verified per-phase power for {channel['channel_id']}")
@@ -95,10 +98,10 @@ def compile_configuration(context, policy):
         state_meaning = state["meaning"]
         if state_meaning["positive_direction"] != meaning["positive_direction"]:
             raise ValueError(f"Command and state sign differ for {binding['channel_id']}")
-        if state_meaning["quantity"] != meaning["quantity"]:
+        if meaning["quantity"] not in POWER_COMMANDS or state_meaning["quantity"] != "active_power":
             raise ValueError(f"Command and state quantity differ for {binding['channel_id']}")
         asset = equipment[channel["equipment_id"]]
-        if asset.get("lifecycle_status") in {"planned", "retired"}:
+        if asset.get("lifecycle_status") != "installed":
             raise ValueError(f"Equipment {channel['equipment_id']} is not installed")
         actions.append(with_authority(binding, equipment_id=channel["equipment_id"], unit=meaning["unit"],
                                       bounds=channel["physical_bounds"], phases=asset["phases"],

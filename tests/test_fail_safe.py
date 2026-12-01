@@ -323,6 +323,17 @@ class CompilerTests(TestCase):
         with self.assertRaisesRegex(ValueError, "share actuator"):
             compile_configuration(context, policy)
 
+    def test_runtime_power_setpoint_uses_measured_active_power(self):
+        installation, policy = example()
+        command, state = installation["channels"][:2]
+        command["meaning"].update(quantity="active_power_setpoint", positive_direction="consumption")
+        state["meaning"].update(quantity="active_power", positive_direction="consumption")
+        compiled = compile_configuration(installation, policy)
+        self.assertEqual(compiled.actions[0].state_observation_id, state["channel_id"])
+        state["meaning"]["quantity"] = "active_energy"
+        with self.assertRaisesRegex(ValueError, "quantity"):
+            compile_configuration(installation, policy)
+
     def test_write_access_cannot_come_from_policy(self):
         context, policy = example()
         context["channels"][0]["access"] = "unknown"
