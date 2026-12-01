@@ -66,7 +66,7 @@ class FailSafe:
             raise Rejected(404, "domain_not_found")
         if (request.context_revision, request.rules_revision) != (config.context_revision, config.rules_revision):
             raise Rejected(409, "revision_mismatch")
-        identity = digest([config.site_id, config.protection_domain_id, request.cycle_id,
+        identity = digest([config.site_id, config.protection_domain_id, request.cycle_id, instant_us(request.cycle_end),
                            request.proposal.proposal_id, request.context_revision, request.rules_revision, config.mode])
         try:
             fingerprint, legacy_fingerprint = request_fingerprints(request, config.mode)
@@ -88,6 +88,12 @@ class FailSafe:
                 if latest != instant_us(request.cycle_end):
                     raise Rejected(409, "cycle_superseded")
                 result = EvaluationResult.model_validate_json(matches[0][1])
+                if result.actuator_targets:
+                    # Older receipts included destinations for every configured channel.
+                    permitted = self._actuator_targets(request.proposal)
+                    result = result.model_copy(update={"actuator_targets": {
+                        key: target for key, target in result.actuator_targets.items() if permitted.get(key) == target
+                    }})
             else:
                 if latest is not None and latest >= instant_us(request.cycle_end):
                     raise Rejected(409, "cycle_out_of_order")
@@ -114,6 +120,15 @@ class FailSafe:
         if finished >= valid_until:
             raise Rejected(410, "evaluation_expired")
         return result
+
+    def _actuator_targets(self, proposal):
+        targets = {}
+        for action in proposal.actions:
+            rule = self.engine.actions.get(action.channel_id)
+            if (rule and rule.actuator_reference
+                    and (action.equipment_id, action.unit) == (rule.equipment_id, rule.unit)):
+                targets[action.channel_id] = rule.actuator_reference
+        return targets
 
     def _decide(self, request, identity, started, now, previous_settling):
         config = self.config
@@ -146,7 +161,7 @@ class FailSafe:
             outcome=outcome,
             verified=verified,
             dispatch_authorized=config.mode == "enforce" and verified,
-            actuator_targets={a.channel_id: a.actuator_reference for a in config.actions if a.actuator_reference},
+            actuator_targets=self._actuator_targets(request.proposal),
             effective_actions=actions,
             hypothetical_actions=hypothetical,
             reasons=reasons,

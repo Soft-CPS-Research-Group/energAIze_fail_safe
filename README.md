@@ -38,13 +38,25 @@ docker run --rm --entrypoint python \
   energai-ze/fail-safe:dev -m energAIze_fail_safe.configure /in/installation.json /in/policy.json > fail-safe.json
 ```
 
-The compiler produces `fail-safe.config.v2`. Recompile existing snapshots from the verified installation and increment the rules revision when upgrading. The HTTP request and result contracts stay at v1. Signed active power is supported in kW at the connection and phase for individually phase-bound actuators. Each baseline channel must identify its verified `measurement_kind` (net meter or uncontrolled load), `measurement_scope` (connection or phase), and, for phase scope, `measurement_phase`. Net import is positive. Action factors must agree with the installed command direction. Connections require explicit import and export bounds, including an explicit zero for no export. Multi-phase actuator splits, phase-current or apparent-power limits and extra aggregate constraints require a conservative physical mapping and are currently refused by the compiler. Neither a bundle nor community membership supplies electrical authority.
+The compiler produces `fail-safe.config.v2`. Recompile existing snapshots and increment the rules revision when upgrading. The HTTP request and result contracts stay at v1. The standalone service in `observe` and `enforce` recompiles the mounted installation and policy and compares the result to the candidate. A managed service uses the configuration freshly compiled by Runtime.
+
+Each active-power target needs an installed phase and a state sensor on the same equipment. The compiler checks the sign of its contribution and requires coverage of every writable active-power target. The meter binding identifies its location, phase and whether it measures net power or uncontrolled load. On a confirmed single-phase connection the total meter can also serve that phase. A three-phase connection needs its own phase readings. Import and export caps for the connection are explicit active kW values. Multi-phase actuator splits and shared limits across sites require additional commissioning support.
+
+A per-phase apparent-power or RMS current rating can further tighten the active-power range. Runtime accepts optional site evidence in `.secrets/fail-safe-phase-envelopes/<site UUID>.json`. For example:
+
+```json
+{"site_id":"00000000-0000-4000-8000-000000000001","phases":{"L1":{"reference":"synthetic-lab/phase-test","max_nonactive_kva":2,"min_voltage_v":250}}}
+```
+
+The reference must identify a verified bound on **total non-active power of the phase**, including distortion, over the complete operating range and dispatch horizon. A current cap also requires a guaranteed lower phase-to-neutral RMS voltage. These sample values describe a laboratory fixture. A nominal voltage or a single reactive-power reading cannot establish the guarantees. For each phase the compiler takes the tighter available apparent-power rating from contracted kVA and `current_limit_a × min_voltage_v / 1000`. It rounds `sqrt(rating² − max_nonactive_kva²)` down and intersects both signs with the directional kW limits. Missing evidence or an impossible envelope rejects the configuration.
 
 An instance serves one installation and protection domain, with one combined command proposal per cycle. Run additional Compose projects on the same server for independent domains, with their own credentials, host ports and named state volumes. Keep one active owner for each domain and its state volume. Synchronise clocks between Percepta and the service. Before a revision or mode change, quiesce dispatch, wait for the equipment to settle and retain the existing volume. For a joint electrical limit spanning installations, enforcement needs a shared authoritative snapshot and coordinated writer. That topology remains open.
 
 ```sh
 docker build -t energai-ze/fail-safe:dev .
 export FAIL_SAFE_CONFIG=/absolute/path/to/fail-safe.json
+export FAIL_SAFE_INSTALLATION=/absolute/path/to/installation.json
+export FAIL_SAFE_POLICY=/absolute/path/to/policy.json
 export FAIL_SAFE_TOKEN_FILE=/absolute/path/to/percepta.token
 export FAIL_SAFE_PORT=8080
 export FAIL_SAFE_AUTHORITY_DIR=/absolute/path/to/this-domains-lease-directory
@@ -72,7 +84,11 @@ SQLite keeps short-lived retry receipts and the latest dispatch fence across res
 
 ## Verification model
 
-By default `observe` compares each original proposal independently. Enable `observe_settling` in the policy to simulate the timing of enforce authorizations. Its hypothetical reservations persist over restarts in a separate field and never reserve a real dispatch.
+By default `observe` simulates the timing of enforce authorizations. Its hypothetical reservations persist over restarts in a separate field. The independent-proposal benchmark sets `observe_settling` to false. Both `observe` and `off` always return the original actions with `dispatch_authorized=false`. A successful HTTP exchange does not imply a hardware command.
+
+For each real actuator, set the reviewed `response_model` to `setpoint` for a tracked power command, or `power_limit` when the device can draw anything between zero and the cap. Provide the catalogued minimum for each allowed charge/discharge direction of a battery or EV. A confirmed zero denotes a continuous range. The guard checks command uncertainty, equipment rating, minimum executable power and quantisation together. It can reduce a proposal toward zero or block it. A zero proposal remains zero whenever authorised.
+
+Observation `max_change_per_second` bounds change under the previous command, in units of the channel per second, including possible resumption of consumption. The calculation covers the interval from sampling to the dispatch deadline plus settling. An explicit zero requires a demonstrated constant signal, as in the synthetic fixtures. An observation without a proven rate requires an approved absolute fallback interval for that horizon. Fresh readings outside the sensor's physical range, a measured overload or a contradiction with the conservative interval block the decision.
 
 Checks use conservative intervals for equipment response, uncontrolled load and the permitted measurement error. For a net meter, each controlled load contributes the difference between the new command and its measured state. The engine considers every combination of old and new commands, including partial sends and out-of-order application. It uses quantised command values, returns a correction only after verifying the whole vector, and blocks when the configured correction order cannot reach a verifiable state. A measured overload already present before the proposal is identified in the block reasons. The caller must handle the existing condition under the site’s approved protection procedure. When no approved conservative interval makes the check possible, absent, stale or mismatched observations block an enforced proposal.
 
@@ -96,7 +112,7 @@ The Docker check launches three temporary instances of the same image in paralle
 
 ## Local benchmark
 
-HTTP round trip on an Intel i9-13980HX, Linux amd64, with each container limited to one CPU and 128 MiB. The synthetic cycle had two actuators, a grid limit and a phase limit. The test used SQLite on the local persistent Docker volume and saw no expired requests in this run.
+Reference HTTP round trip for v0.1.1 on an Intel i9-13980HX, Linux amd64, with each container limited to one CPU and 128 MiB. The synthetic cycle had two actuators, a grid limit and a phase limit. The test used SQLite on the local persistent Docker volume and saw no expired requests in this run.
 
 | Mode | Requests | p50 | p95 | p99 |
 | --- | ---: | ---: | ---: | ---: |
@@ -107,4 +123,4 @@ A separate engine-only run corrected a vector of 32 actuators under four limits 
 
 ## Docker Hub releases
 
-The [release workflow](.github/workflows/release.yml) publishes `calof/energaize-fail-safe` to a private Docker Hub repository. Configure `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` as repository Actions secrets. Run the workflow from a version tag. Use the image digest reported by the workflow for deployment.
+The [release workflow](.github/workflows/release.yml) tests the container on Linux amd64 and arm64 before publishing both platforms under one Docker Hub digest for `calof/energaize-fail-safe`. Configure `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` as repository Actions secrets. Run the workflow from a version tag. Use the reported image digest for deployment.

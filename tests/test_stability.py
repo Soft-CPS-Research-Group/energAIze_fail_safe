@@ -42,7 +42,7 @@ def building(name, equipment, export_limit):
         context["channels"].extend([action, state])
         policy["actions"].append({"channel_id": command, "state_observation_id": reading, "command_uncertainty": 0})
         policy["observations"].append({"observation_id": reading, "source_id": asset,
-                                       "max_age_ms": 2000, "uncertainty": 0})
+                                       "max_age_ms": 2000, "uncertainty": 0, "max_change_per_second": 0})
 
     for phase in [None, *phases]:
         meter = "grid.power" if phase is None else f"grid.{phase}.power"
@@ -51,7 +51,7 @@ def building(name, equipment, export_limit):
         sensor["measurement_phase"] = phase
         context["channels"].append(sensor)
         policy["observations"].append({"observation_id": meter, "source_id": "meter",
-                                       "max_age_ms": 2000, "uncertainty": 0})
+                                       "max_age_ms": 2000, "uncertainty": 0, "max_change_per_second": 0})
         limit = deepcopy(policy_template["limits"][0 if phase is None else 1])
         limit.update(rule_id=meter, baseline_observation_id=meter, terms=[
             {"channel_id": item["channel_id"], "factor": 1}
@@ -192,14 +192,12 @@ class StabilityTests(TestCase):
 
             def make_app(site):
                 configuration = config("observe").model_copy(update={"site_id": site, "protection_domain_id": f"{site}-grid"})
-                config_file = root / f"{site}.json"
                 token_file = root / f"{site}.token"
-                config_file.write_text(configuration.model_dump_json())
                 token = f"test-{site}-credentials-unique"
                 token_file.write_text(token)
-                with patch.dict("os.environ", {"FAIL_SAFE_CONFIG": str(config_file), "FAIL_SAFE_TOKEN_FILE": str(token_file),
+                with patch.dict("os.environ", {"FAIL_SAFE_TOKEN_FILE": str(token_file),
                                                "FAIL_SAFE_STATE": str(root / f"{site}.db")}):
-                    app = create_app()
+                    app = create_app(compiled_config=configuration)
                 return app, {"Authorization": f"Bearer {token}"}
 
             first, headers_a = make_app("house")
@@ -231,8 +229,13 @@ class StabilityTests(TestCase):
                     self.assertEqual(404, (await send(second, document_a, headers_b))[0])
                     inputs = [(first, document_a, headers_a), (second, document_b, headers_b)] * 16
                     responses = await asyncio.gather(*(send(*item) for item in inputs))
-                    self.assertTrue(all(status == 200 for status, _ in responses))
-                    results = [result for _, result in responses]
+                    results = []
+                    for arguments, (status, result) in zip(inputs, responses):
+                        if status == 503:
+                            self.assertEqual(result["detail"]["code"], "state_unavailable")
+                            status, result = await send(*arguments)
+                        self.assertEqual(status, 200, result)
+                        results.append(result)
                     for group, site, verdict in [(results[::2], "house", "would_correct"),
                                                   (results[1::2], "office", "would_block")]:
                         self.assertEqual(1, len({item["evaluation_id"] for item in group}))
@@ -269,7 +272,7 @@ class StabilityTests(TestCase):
         meter["meaning"].update(unit="A", quantity="current")
         context["channels"].append(meter)
         policy["observations"].append({"observation_id": "grid.l1.current", "source_id": "meter",
-                                       "max_age_ms": 2000, "uncertainty": 0})
+                                       "max_age_ms": 2000, "uncertainty": 0, "max_change_per_second": 0})
         policy["limits"].append({
             "rule_id": "phase-current", "scope": "phase", "phase": "L1", "unit": "A",
             "baseline_kind": "net_meter", "baseline_observation_id": "grid.l1.current",

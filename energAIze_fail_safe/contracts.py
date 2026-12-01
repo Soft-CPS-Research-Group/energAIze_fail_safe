@@ -43,6 +43,19 @@ class Bounds(Contract):
         return self
 
 
+class MeasurementBounds(Contract):
+    lower: Fixed | None = None
+    upper: Fixed | None = None
+
+    @model_validator(mode="after")
+    def valid_range(self):
+        if self.lower is None and self.upper is None:
+            raise ValueError("A measurement range needs at least one bound")
+        if self.lower is not None and self.upper is not None and self.lower > self.upper:
+            raise ValueError("Lower measurement bound exceeds upper bound")
+        return self
+
+
 class ObservationRule(Contract):
     source_entity: Name | None = None
     source_parameter: Name | None = None
@@ -51,6 +64,9 @@ class ObservationRule(Contract):
     unit: Unit
     max_age_ms: Annotated[int, Field(gt=0, le=600_000)]
     uncertainty: Annotated[Fixed, Field(ge=0)]
+    physical_bounds: MeasurementBounds | None = None
+    # Bound on change per second while previous commands can still apply.
+    max_change_per_second: Annotated[Fixed, Field(ge=0)] | None = None
 
 
 class ActionRule(Contract):
@@ -60,6 +76,9 @@ class ActionRule(Contract):
     unit: Unit
     phases: Annotated[list[Phase], Field(min_length=1, max_length=3)]
     bounds: Bounds
+    positive_minimum: Annotated[Fixed, Field(ge=0)]
+    negative_minimum: Annotated[Fixed, Field(ge=0)]
+    response_model: Literal["setpoint", "power_limit"]
     decimal_places: Annotated[int, Field(ge=0, le=6)]
     state_observation_id: Name
     command_uncertainty: Annotated[Fixed, Field(ge=0)]
@@ -104,7 +123,7 @@ class DomainConfig(Contract):
     context_revision: Name
     rules_revision: Name
     mode: Mode
-    observe_settling: bool = False
+    observe_settling: bool = True
     max_dispatch_ttl_ms: Annotated[int, Field(gt=0, le=60_000)]
     max_sample_skew_ms: Annotated[int, Field(ge=0, le=600_000)]
     settling_ms: Annotated[int, Field(gt=0, le=300_000)]

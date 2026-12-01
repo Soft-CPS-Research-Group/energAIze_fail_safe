@@ -27,6 +27,18 @@ services:
         bind:
           create_host_path: false
       - type: bind
+        source: ${FAIL_SAFE_INSTALLATION:?Set the verified installation snapshot path}
+        target: /etc/energaize/installation.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${FAIL_SAFE_POLICY:?Set the reviewed binding policy path}
+        target: /etc/energaize/policy.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
         source: ${FAIL_SAFE_TOKEN_FILE:?Set the site credential file path}
         target: /run/secrets/fail-safe-token
         read_only: true

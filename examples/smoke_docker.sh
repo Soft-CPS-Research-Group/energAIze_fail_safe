@@ -36,13 +36,13 @@ context['site_id'] = f'bench-{mode}'
 policy['protection_domain_id'] = f'bench-grid-{mode}'
 policy['mode'] = mode
 for name, document in (("installation", context), ("policy", policy)):
-    path = Path(directory) / f'{name}.json'
+    path = Path(directory) / f'{mode}-{name}.json'
     path.write_text(json.dumps(document))
     path.chmod(0o644)
 PY
     docker run --rm --entrypoint python \
-        --mount "type=bind,src=$work/installation.json,dst=/inputs/installation.json,readonly" \
-        --mount "type=bind,src=$work/policy.json,dst=/inputs/policy.json,readonly" \
+        --mount "type=bind,src=$work/$mode-installation.json,dst=/inputs/installation.json,readonly" \
+        --mount "type=bind,src=$work/$mode-policy.json,dst=/inputs/policy.json,readonly" \
         "$image" -m energAIze_fail_safe.configure /inputs/installation.json /inputs/policy.json \
         > "$work/inputs/$mode.json"
     chmod 444 "$work/inputs/$mode.json"
@@ -74,6 +74,8 @@ PYLEASE
     container_id=$(docker run -d --cpus 1 --memory 128m --read-only \
         --security-opt no-new-privileges --cap-drop ALL \
         --mount "type=bind,src=$work/inputs/$mode.json,dst=/etc/energaize/fail-safe.json,readonly" \
+        --mount "type=bind,src=$work/$mode-installation.json,dst=/etc/energaize/installation.json,readonly" \
+        --mount "type=bind,src=$work/$mode-policy.json,dst=/etc/energaize/policy.json,readonly" \
         --mount "type=bind,src=$work/inputs/launch.token,dst=/run/secrets/fail-safe-token,readonly" \
         --env FAIL_SAFE_LEASE_FILE=/run/authority/lease.json \
         --mount "type=bind,src=$work/leases,dst=/run/authority,readonly" \

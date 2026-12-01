@@ -14,6 +14,22 @@ from test_fail_safe import config, NOW, request
 
 
 class RuntimeAuthorityTests(TestCase):
+    def test_reused_identifiers_after_retention_create_a_distinct_event(self):
+        service = FailSafe(config("observe"), self.path, clock=lambda: self.now)
+        self.addCleanup(service.journal.close)
+
+        def evaluate(sequence):
+            return service.evaluate(request(synthetic_cycle(self.now, sequence, "correct")))
+
+        first = evaluate("reused")
+        self.now += timedelta(days=2)
+        evaluate("prune")
+        self.now += timedelta(seconds=1)
+        later = evaluate("reused")
+        self.assertNotEqual(first.evaluation_id, later.evaluation_id)
+        self.assertNotEqual(first.event.event_id, later.event.event_id)
+        self.assertEqual(later.evaluation_id, evaluate("reused").evaluation_id)
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)

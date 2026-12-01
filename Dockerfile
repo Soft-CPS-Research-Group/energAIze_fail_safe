@@ -1,6 +1,8 @@
 FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     FAIL_SAFE_CONFIG=/etc/energaize/fail-safe.json \
+    FAIL_SAFE_INSTALLATION=/etc/energaize/installation.json \
+    FAIL_SAFE_POLICY=/etc/energaize/policy.json \
     FAIL_SAFE_TOKEN_FILE=/run/secrets/fail-safe-token \
     FAIL_SAFE_STATE=/var/lib/energaize/fail-safe/state.sqlite3
 WORKDIR /app
