@@ -47,8 +47,18 @@ docker build -t energai-ze/fail-safe:dev .
 export FAIL_SAFE_CONFIG=/absolute/path/to/fail-safe.json
 export FAIL_SAFE_TOKEN_FILE=/absolute/path/to/percepta.token
 export FAIL_SAFE_PORT=8080
+export FAIL_SAFE_AUTHORITY_DIR=/absolute/path/to/this-domains-lease-directory
+# First enforcement commissioning, or explicit recovery after state loss:
+# isolate the previous owner and wait for every pending command to settle first.
+docker compose -p fail-safe-domain-a run --rm --entrypoint python fail-safe \
+  -m energAIze_fail_safe.journal /var/lib/energaize/fail-safe/state.sqlite3 SITE_ID DOMAIN_ID
+# Issue a short lease only after verifying the configured installation and revisions.
+python -m energAIze_fail_safe.authority "$FAIL_SAFE_CONFIG" > "$FAIL_SAFE_AUTHORITY_DIR/candidate"
+mv "$FAIL_SAFE_AUTHORITY_DIR/candidate" "$FAIL_SAFE_AUTHORITY_DIR/lease.json"
 docker compose -p fail-safe-domain-a up -d --wait
 ```
+
+The two commissioning steps apply to `enforce`. A preserved volume retains its approval across restarts. Stop the service and verify the volume before explicitly commissioning an existing journal during the upgrade. `observe` and `off` can start with an empty volume and lease directory. In managed deployments Runtime supplies the active installation lease. Standalone enforcement reads `FAIL_SAFE_LEASE_FILE` on each evaluation. The standalone authority must verify the site and both revisions before renewing, then atomically replace `lease.json` in the mounted directory. A lease lasts at most 120 seconds. Remove it to withdraw authority. Each enforced response expires by the current lease deadline, including cached replies. Percepta must recheck the authority at dispatch, including retries. A state volume belongs to one site and protection domain; exclusivity across hosts is the deployment owner's responsibility.
 
 The mounted config and credential must be readable by container user `10001`, and the host directory containing the credential should be restricted. Generate a different 24–256 character ASCII token for each domain. The template publishes to loopback. For Percepta on a different container or host, deployment provides the private network or private ingress and a routable origin. Use the same image for each instance. To run directly on Linux, set the same config and token variables plus `FAIL_SAFE_STATE` to a SQLite file inside a writable, persistent directory, then run one worker:
 
@@ -56,9 +66,13 @@ The mounted config and credential must be readable by container user `10001`, an
 python -m uvicorn energAIze_fail_safe.api:create_app --factory --host 127.0.0.1 --port 8080 --workers 1
 ```
 
+Only the most recent cycle can return a cached receipt. A superseded retry returns `409 cycle_superseded`. A journal write failure marks readiness degraded until a durable write probe succeeds; `duration_ms` measures server decision preparation up to result construction. The successful response’s `Server-Timing` header includes journal commit and the final authority check. Measure HTTP round-trip latency at the caller for deadline sizing.
+
 SQLite keeps short-lived retry receipts and the latest dispatch fence across restarts. Operational records travel through Percepta and Telemetry. The service has no equipment, broker or Mongo credentials. Its readiness covers local state and configuration. Runtime still needs to check the Percepta-to-supervisor route and the physical deployment evidence before enabling `enforce`.
 
 ## Verification model
+
+By default `observe` compares each original proposal independently. Enable `observe_settling` in the policy to simulate the timing of enforce authorizations. Its hypothetical reservations persist over restarts in a separate field and never reserve a real dispatch.
 
 Checks use conservative intervals for equipment response, uncontrolled load and the permitted measurement error. For a net meter, each controlled load contributes the difference between the new command and its measured state. The engine considers every combination of old and new commands, including partial sends and out-of-order application. It uses quantised command values, returns a correction only after verifying the whole vector, and blocks when the configured correction order cannot reach a verifiable state. A measured overload already present before the proposal is identified in the block reasons. The caller must handle the existing condition under the site’s approved protection procedure. When no approved conservative interval makes the check possible, absent, stale or mismatched observations block an enforced proposal.
 
@@ -76,7 +90,7 @@ The [Tests workflow](.github/workflows/tests.yml) runs the unit tests on pushes 
 
 The stability tests use four synthetic building profiles covering single- and three-phase connections, no export, batteries, PV, EV charging and heat pumps. A deterministic 2,000-cycle test checks every combination of old and effective setpoints for allowed transitions. Other tests cover the 32-actuator limit, rejection of nominal kW-to-ampere conversion, concurrent retries across isolated installations, restart recovery and rollback after an injected storage failure.
 
-The compiler requires a control channel's state measurement to belong to the same equipment and represent the same quantity and sign. Net meters must report positive values on import. Validate the real meter placement, phase mapping, measurement uncertainty and timing against installation evidence before using an enforcement policy. Equivalent timestamp offsets are accepted for new retry receipts. Existing receipts still accept exact retries until they expire.
+The compiler requires a control channel's state measurement to belong to the same equipment and represent the same quantity and sign. Net meters must report positive values on import. Validate the real meter placement, phase mapping, measurement uncertainty and timing against installation evidence before using an enforcement policy. Equivalent timestamp offsets are accepted for new retry receipts. The latest receipt accepts an exact retry while its dispatch window and active authority remain valid.
 
 The Docker check launches three temporary instances of the same image in parallel, verifies their modes and scope separation over HTTP, measures round-trip latency with persistent state, and cleans up test containers, volumes and files. It uses synthetic equipment and observations.
 

@@ -34,17 +34,30 @@ def request_fingerprints(request, mode):
 
 
 class FailSafe:
-    def __init__(self, config, state, *, clock=utc_now):
+    def __init__(self, config, state, *, clock=utc_now, authorization_deadline=None):
         self.config = config
         self.clock = clock
+        self.authorization_deadline = authorization_deadline
         self.engine = Engine(config)
-        self.journal = Journal(state, json.dumps([config.site_id, config.protection_domain_id]))
+        self.journal = Journal(state, json.dumps([config.site_id, config.protection_domain_id]),
+                               require_commissioned=config.mode == "enforce")
         try:
             self.journal.register_configuration(config.context_revision, config.rules_revision,
                                                 digest(config.model_dump(mode="json", exclude={"mode"})))
         except BaseException:
             self.journal.close()
             raise
+
+    def _active_deadline(self, now):
+        deadline = self.authorization_deadline() if self.authorization_deadline else None
+        if deadline is None or deadline.utcoffset() is None or deadline <= now:
+            raise Rejected(503, "authorization_lease_unavailable")
+        return deadline
+
+    def ready(self):
+        if self.config.mode == "enforce":
+            self._active_deadline(self.clock())
+        return self.journal.ready()
 
     def evaluate(self, request: EvaluationRequest):
         started = perf_counter()
@@ -66,34 +79,53 @@ class FailSafe:
                 raise Rejected(422, "invalid_dispatch_window")
             if now >= request.dispatch_deadline:
                 raise Rejected(410, "dispatch_window_expired")
+            lease = self._active_deadline(now) if config.mode == "enforce" else None
+            latest, previous_settling = self.journal.fence(db)
             matches = self.journal.find(db, request.cycle_end, request.cycle_id)
             if matches:
                 if len(matches) != 1 or matches[0][0] not in (fingerprint, legacy_fingerprint):
                     raise Rejected(409, "cycle_conflict")
+                if latest != instant_us(request.cycle_end):
+                    raise Rejected(409, "cycle_superseded")
                 result = EvaluationResult.model_validate_json(matches[0][1])
             else:
-                latest, previous_settling = self.journal.fence(db)
                 if latest is not None and latest >= instant_us(request.cycle_end):
                     raise Rejected(409, "cycle_out_of_order")
+                shadow = config.mode == "observe" and config.observe_settling
+                if shadow:
+                    previous_settling = self.journal.shadow_fence(db, previous_settling)
                 result = self._decide(request, identity, started, now, previous_settling)
+                if lease and result.valid_until and lease < result.valid_until:
+                    result = result.model_copy(update={"valid_until": lease})
                 settling = None
                 if result.dispatch_authorized:
                     settling = result.valid_until + timedelta(milliseconds=config.settling_ms)
+                elif shadow and result.verified:
+                    shadow_until = result.valid_until + timedelta(milliseconds=config.settling_ms)
+                    self.journal.reserve_shadow(db, shadow_until)
                 self.journal.record(db, request, fingerprint, result, settling, now)
         # A disk stall can outlast the remaining dispatch budget. The conservative fence is retained.
         valid_until = result.valid_until or request.dispatch_deadline
-        if self.clock() >= valid_until:
+        finished = self.clock()
+        if config.mode == "enforce":
+            lease = self._active_deadline(finished)
+            if result.valid_until and result.valid_until > lease:
+                result = result.model_copy(update={"valid_until": lease})
+        if finished >= valid_until:
             raise Rejected(410, "evaluation_expired")
         return result
 
     def _decide(self, request, identity, started, now, previous_settling):
         config = self.config
-        if config.mode == "enforce" and previous_settling is not None and now <= previous_settling:
+        use_settling = config.mode == "enforce" or (config.mode == "observe" and config.observe_settling)
+        if use_settling and previous_settling is not None and now <= previous_settling:
             outcome, actions, hypothetical, reasons, changes, valid_until = (
-                "blocked", None, None, [Reason(code="previous_dispatch_settling")], [], None,
+                "blocked" if config.mode == "enforce" else "would_block",
+                None if config.mode == "enforce" else request.proposal.actions,
+                None, [Reason(code="previous_dispatch_settling")], [], None,
             )
         else:
-            after = previous_settling if config.mode == "enforce" else None
+            after = previous_settling if use_settling else None
             outcome, actions, hypothetical, reasons, changes, valid_until = self.engine.evaluate(request, now, after)
         event = None
         if outcome in ("corrected", "blocked", "would_correct", "would_block"):

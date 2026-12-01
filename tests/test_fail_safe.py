@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
+from supervisor_fixture import commissioned_service
 from examples.probe import synthetic_cycle
 from energAIze_fail_safe.configure import compile_configuration
 from energAIze_fail_safe.contracts import DomainConfig, EvaluationRequest
@@ -41,7 +42,7 @@ class EngineTests(TestCase):
         self.now = NOW
 
     def create(self, mode="enforce", configuration=None):
-        service = FailSafe(configuration or config(mode), self.state, clock=lambda: self.now)
+        service = commissioned_service(configuration or config(mode), self.state, clock=lambda: self.now)
         self.addCleanup(service.journal.close)
         return service
 

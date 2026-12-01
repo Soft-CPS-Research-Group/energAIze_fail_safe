@@ -14,7 +14,8 @@ from energAIze_fail_safe.api import create_app
 from energAIze_fail_safe.configure import compile_configuration
 from energAIze_fail_safe.engine import Engine
 from energAIze_fail_safe.journal import Journal
-from energAIze_fail_safe.service import FailSafe, Rejected, digest
+from energAIze_fail_safe.service import Rejected, digest
+from supervisor_fixture import commissioned_service
 from examples.probe import synthetic_cycle
 from test_fail_safe import NOW, config, example, request
 
@@ -144,7 +145,7 @@ class StabilityTests(TestCase):
         with TemporaryDirectory() as directory:
             state = Path(directory) / "state.sqlite3"
             document = synthetic_cycle(NOW, "offset", "pass")
-            service = FailSafe(config(), state, clock=lambda: NOW)
+            service = commissioned_service(config(), state, clock=lambda: NOW)
             try:
                 initial = service.evaluate(request(document))
             finally:
@@ -154,7 +155,7 @@ class StabilityTests(TestCase):
                             dispatch_deadline=(NOW + timedelta(seconds=1)).astimezone(offset).isoformat())
             for sample in document["observations"]:
                 sample["observed_at"] = NOW.astimezone(offset).isoformat()
-            service = FailSafe(config(), state, clock=lambda: NOW)
+            service = commissioned_service(config(), state, clock=lambda: NOW)
             try:
                 self.assertEqual(initial, service.evaluate(request(document)))
                 document["proposal"]["actions"][0]["value"] = 4
@@ -165,7 +166,7 @@ class StabilityTests(TestCase):
 
     def test_exact_retry_preserves_a_pre_upgrade_receipt(self):
         with TemporaryDirectory() as directory:
-            service = FailSafe(config(), Path(directory) / "state.sqlite3", clock=lambda: NOW)
+            service = commissioned_service(config(), Path(directory) / "state.sqlite3", clock=lambda: NOW)
             self.addCleanup(service.journal.close)
             document = synthetic_cycle(NOW, "legacy", "pass")
             document["cycle_end"] = NOW.astimezone(timezone(timedelta(hours=-3))).isoformat()
@@ -177,7 +178,7 @@ class StabilityTests(TestCase):
 
     def test_unrepresentable_utc_timestamp_is_a_client_error(self):
         with TemporaryDirectory() as directory:
-            service = FailSafe(config(), Path(directory) / "state.sqlite3", clock=lambda: NOW)
+            service = commissioned_service(config(), Path(directory) / "state.sqlite3", clock=lambda: NOW)
             self.addCleanup(service.journal.close)
             document = synthetic_cycle(NOW, "invalid-utc", "pass")
             document["observations"][0]["observed_at"] = "0001-01-01T00:00:00+01:00"
@@ -243,7 +244,7 @@ class StabilityTests(TestCase):
 
     def test_failed_journal_write_rolls_back_receipt_and_dispatch_fence(self):
         with TemporaryDirectory() as directory:
-            service = FailSafe(config(), Path(directory) / "state.sqlite3", clock=lambda: NOW)
+            service = commissioned_service(config(), Path(directory) / "state.sqlite3", clock=lambda: NOW)
             self.addCleanup(service.journal.close)
             payload = request(synthetic_cycle(NOW, "storage-retry", "pass"))
             record = Journal.record

@@ -3,12 +3,14 @@ import os
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
+from time import perf_counter
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from .authority import standalone_deadline
 from .contracts import DomainConfig, EvaluationRequest, EvaluationResult
 from .service import FailSafe, Rejected
 
@@ -50,18 +52,19 @@ class RequestLimit:
         await self.app(scope, replay, send)
 
 
-def create_app():
+def create_app(*, authorization_deadline=None):
     config_path = Path(os.environ["FAIL_SAFE_CONFIG"])
     token_path = Path(os.environ["FAIL_SAFE_TOKEN_FILE"])
     state_path = Path(os.environ["FAIL_SAFE_STATE"])
     config = DomainConfig.model_validate_json(config_path.read_bytes())
+    lease_path = os.environ.get("FAIL_SAFE_LEASE_FILE")
     token = token_path.read_bytes().strip()
     if not 24 <= len(token) <= 256 or not token.isascii() or any(c < 33 or c > 126 for c in token):
         raise ValueError("Use a 24–256 character printable ASCII token with no whitespace")
 
     @asynccontextmanager
     async def lifespan(app):
-        service = FailSafe(config, state_path)
+        service = FailSafe(config, state_path, authorization_deadline=authorization_deadline or (lambda: standalone_deadline(lease_path, config)))
         app.state.service = service
         try:
             yield
@@ -89,8 +92,10 @@ def create_app():
     @app.get("/readyz")
     def readiness():
         try:
-            if not app.state.service.journal.ready():
+            if not app.state.service.ready():
                 raise HTTPException(503, detail={"code": "state_unavailable"})
+        except Rejected as exc:
+            raise HTTPException(exc.status, detail={"code": exc.code}) from exc
         except sqlite3.Error as exc:
             raise HTTPException(503, detail={"code": "state_unavailable"}) from exc
         return {"status": "ready"}
@@ -100,9 +105,12 @@ def create_app():
         return config.model_dump(include={"site_id", "protection_domain_id", "context_revision", "rules_revision", "mode"})
 
     @app.post(EVALUATE_PATH, response_model=EvaluationResult, dependencies=[Depends(authorize)])
-    def evaluate(request: EvaluationRequest):
+    def evaluate(request: EvaluationRequest, response: Response):
+        started = perf_counter()
         try:
-            return app.state.service.evaluate(request)
+            result = app.state.service.evaluate(request)
+            response.headers["Server-Timing"] = f"evaluation;dur={(perf_counter() - started) * 1000:.3f}"
+            return result
         except Rejected as exc:
             raise HTTPException(exc.status, detail={"code": exc.code}) from exc
         except sqlite3.Error as exc:
