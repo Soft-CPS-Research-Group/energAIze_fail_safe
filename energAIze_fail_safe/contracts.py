@@ -95,12 +95,13 @@ class Limit(Contract):
 
 
 class DomainConfig(Contract):
-    schema_version: Literal["fail-safe.config.v1"]
+    schema_version: Literal["fail-safe.config.v2"]
     site_id: Name
     protection_domain_id: Name
     context_revision: Name
     rules_revision: Name
     mode: Mode
+    observe_settling: bool = False
     max_dispatch_ttl_ms: Annotated[int, Field(gt=0, le=60_000)]
     max_sample_skew_ms: Annotated[int, Field(ge=0, le=600_000)]
     settling_ms: Annotated[int, Field(gt=0, le=300_000)]
@@ -112,6 +113,7 @@ class DomainConfig(Contract):
     @model_validator(mode="after")
     def references(self):
         distinct(self.actions, "channel_id")
+        distinct(self.actions, "state_observation_id")
         distinct(self.observations, "observation_id")
         distinct(self.limits, "rule_id")
         observations = {item.observation_id: item for item in self.observations}

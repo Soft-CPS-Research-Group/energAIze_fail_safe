@@ -46,7 +46,8 @@ def building(name, equipment, export_limit):
     for phase in [None, *phases]:
         meter = "grid.power" if phase is None else f"grid.{phase}.power"
         sensor = deepcopy(template["channels"][-1])
-        sensor["channel_id"] = meter
+        sensor.update(channel_id=meter, measurement_scope="phase" if phase else "connection")
+        sensor["measurement_phase"] = phase
         context["channels"].append(sensor)
         policy["observations"].append({"observation_id": meter, "source_id": "meter",
                                        "max_age_ms": 2000, "uncertainty": 0})
@@ -259,7 +260,7 @@ class StabilityTests(TestCase):
                 self.assertEqual((None, None), service.journal.fence(db))
             self.assertTrue(service.evaluate(payload).dispatch_authorized)
 
-    def test_phase_current_can_constrain_a_proposal_that_passes_power_limits(self):
+    def test_nominal_current_factor_cannot_authorize_an_enforced_policy(self):
         context, policy = example()
         context["grid_connection"]["phases"][0]["current_limit_a"] = 24
         meter = deepcopy(context["channels"][-1])
@@ -273,15 +274,8 @@ class StabilityTests(TestCase):
             "baseline_kind": "net_meter", "baseline_observation_id": "grid.l1.current",
             "terms": [{"channel_id": action["channel_id"], "factor": 4} for action in policy["actions"]],
         })
-        document = synthetic_cycle(NOW, "current", "pass")
-        reading = deepcopy(document["observations"][-1])
-        reading.update(observation_id="grid.l1.current", unit="A", value=23)
-        document["observations"].append(reading)
-        settings = compile_configuration(context, policy)
-        verdict, actions, _, reasons, *_ = Engine(settings).evaluate(request(document), NOW, None)
-        self.assertEqual("corrected", verdict)
-        self.assertEqual([1.2, 1], [action.value for action in actions])
-        self.assertEqual({"phase-current"}, {reason.rule_id for reason in reasons})
+        with self.assertRaisesRegex(ValueError, "verified current envelope"):
+            compile_configuration(context, policy)
 
     def test_compiler_rejects_miswired_readings(self):
         with self.subTest("different equipment"):

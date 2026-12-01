@@ -27,11 +27,38 @@ def electrical_bounds(scope, unit):
             raise ValueError("Grid limits must be nonnegative numbers")
         return (None if exported is None else -exported), imported
     if unit == "A":
-        current = scope.get("current_limit_a")
-        if type(current) not in (int, float) or current <= 0:
-            raise ValueError("Missing or invalid authoritative signed current limit")
-        return -current, current
+        raise ValueError("A phase current limit requires a verified current envelope; a nominal A/kW factor is unsafe")
     raise ValueError(f"Unsupported electrical limit unit {unit}")
+
+
+# Active power is positive at the connection when it increases imports.
+IMPORT_SIGN = {"import": 1, "charge": 1, "consumption": 1,
+               "export": -1, "discharge": -1, "production": -1, "generation": -1}
+
+
+def validate_meter(binding, channel):
+    meaning = channel["meaning"]
+    if meaning["quantity"] != "active_power" or meaning["unit"] != "kW":
+        raise ValueError(f"Active-power limit requires an active-power observation in kW for {binding['rule_id']}")
+    if meaning["positive_direction"] != "import":
+        raise ValueError(f"Baseline meter must be positive on import for {binding['rule_id']}")
+    required = (binding["scope"], binding.get("phase"), binding["baseline_kind"])
+    installed = (channel.get("measurement_scope"), channel.get("measurement_phase"), channel.get("measurement_kind"))
+    if installed != required:
+        raise ValueError(f"Meter scope, phase or measurement kind does not match installation for {binding['rule_id']}")
+
+
+def validate_factors(binding, channels, equipment):
+    for term in binding["terms"]:
+        channel = channels[term["channel_id"]]
+        meaning = channel["meaning"]
+        sign = IMPORT_SIGN.get(meaning["positive_direction"])
+        if meaning["quantity"] != "active_power" or meaning["unit"] != "kW" or sign is None:
+            raise ValueError(f"Unverified electrical contribution of {channel['channel_id']}")
+        if binding["scope"] == "phase" and len(equipment[channel["equipment_id"]]["phases"]) != 1:
+            raise ValueError(f"Multi-phase action requires verified per-phase power for {channel['channel_id']}")
+        if type(term["factor"]) not in (int, float) or term["factor"] != sign:
+            raise ValueError(f"Power contribution must use the installation direction for {channel['channel_id']}")
 
 
 def compile_configuration(context, policy):
@@ -49,6 +76,7 @@ def compile_configuration(context, policy):
     grid = context["grid_connection"]
     phases = index(grid["phases"], "phase")
     actions, observations, limits = [], [], []
+    actuator_targets = set()
     for binding in policy["actions"]:
         channel = channels[binding["channel_id"]]
         meaning = channel["meaning"]
@@ -57,6 +85,10 @@ def compile_configuration(context, policy):
                 or meaning["value_type"] != "number" or meaning["value_semantics"] != "command"
                 or meaning["positive_direction"] in {"unknown", "unspecified"}):
             raise ValueError(f"Runtime has no writable scalar command channel {binding['channel_id']}")
+        target = channel["actuator_reference"]
+        if target in actuator_targets:
+            raise ValueError(f"Two controlled channels share actuator target {target}")
+        actuator_targets.add(target)
         state = channels[binding["state_observation_id"]]
         if state.get("equipment_id") != channel["equipment_id"]:
             raise ValueError(f"State observation belongs to another equipment for {binding['channel_id']}")
@@ -90,12 +122,9 @@ def compile_configuration(context, policy):
         source = grid if scope[0] == "connection" else phases[scope[1]]
         if scope[0] == "connection" and scope[2] != "kW":
             raise ValueError("Grid connection must use authoritative active-power bounds")
-        baseline = channels[binding["baseline_observation_id"]]["meaning"]
-        if scope[2] == "kW" and baseline["quantity"] != "active_power":
-            raise ValueError(f"Active-power limit requires an active-power observation for {binding['rule_id']}")
-        if binding["baseline_kind"] == "net_meter" and baseline["positive_direction"] != "import":
-            raise ValueError(f"Net meter must be positive on import for {binding['rule_id']}")
         lower, upper = electrical_bounds(source, scope[2])
+        validate_meter(binding, channels[binding["baseline_observation_id"]])
+        validate_factors(binding, channels, equipment)
         limits.append(with_authority(binding, lower=lower, upper=upper))
     if ("connection", None, "kW") not in covered or None in electrical_bounds(grid, "kW"):
         raise ValueError("Both authoritative grid connection directions are required, including explicit zero export")
@@ -111,7 +140,7 @@ def compile_configuration(context, policy):
         if current not in covered and None in active_bounds:
             raise ValueError(f"Both phase directions require authoritative bounds for {phase}")
     result = DomainConfig.model_validate_json(json.dumps({
-        **policy, "schema_version": "fail-safe.config.v1", "site_id": context["site_id"],
+        **policy, "schema_version": "fail-safe.config.v2", "site_id": context["site_id"],
         "context_revision": context["revision"], "actions": actions, "observations": observations, "limits": limits,
     }, allow_nan=False))
     Engine(result)

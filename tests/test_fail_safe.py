@@ -83,7 +83,7 @@ class EngineTests(TestCase):
         context["equipment"][1]["phases"] = ["L2"]
         context["grid_connection"]["phases"].append({"phase": "L2", "import_limit_kw": 4, "export_limit_kw": 0})
         second_meter = deepcopy(context["channels"][-1])
-        second_meter["channel_id"] = "grid.l2.power"
+        second_meter.update(channel_id="grid.l2.power", measurement_phase="L2")
         context["channels"].append(second_meter)
         second_observation = deepcopy(policy["observations"][-1])
         second_observation["observation_id"] = "grid.l2.power"
@@ -100,6 +100,17 @@ class EngineTests(TestCase):
         self.assertTrue(result.dispatch_authorized)
         self.assertEqual(values(result.effective_actions), [3, 2])
         self.assertEqual({reason.rule_id for reason in result.reasons if reason.rule_id}, {"grid", "phase-l1", "phase-l2"})
+
+    def test_fractional_state_uses_a_feasible_neighbour_before_projection(self):
+        service = self.create()
+        document = synthetic_cycle(self.now, 1, "pass")
+        for sample, value in zip(document["observations"], [5.96, 0, 5.99, 5.99]):
+            sample["value"] = value
+        for action, value in zip(document["proposal"]["actions"], [7, 0]):
+            action["value"] = value
+        result = service.evaluate(request(document))
+        self.assertEqual(result.outcome, "corrected")
+        self.assertEqual(values(result.effective_actions), [5.9, 0])
 
     def test_command_uncertainty_leaves_headroom(self):
         context, policy = example()
@@ -123,6 +134,8 @@ class EngineTests(TestCase):
 
     def test_negative_contribution_limits_a_positive_command(self):
         context, policy = example()
+        for channel in context["channels"][:2]:
+            channel["meaning"]["positive_direction"] = "discharge"
         for rule in policy["limits"]:
             rule["terms"][0]["factor"] = -1
         service = self.create(configuration=compile_configuration(context, policy))
@@ -198,6 +211,7 @@ class EngineTests(TestCase):
         self.assertEqual(result.outcome, "blocked")
         self.assertIsNone(result.effective_actions)
         self.assertTrue(any(r.code == "no_verified_transition" for r in result.reasons))
+        self.assertTrue(any(r.code == "existing_state_above_upper" for r in result.reasons))
 
     def test_retry_survives_restart_and_settling_is_fenced(self):
         service = self.create()
@@ -272,6 +286,40 @@ class CompilerTests(TestCase):
         self.assertEqual(compile_configuration(context, policy).actions[0].bounds.upper, 5)
         context["grid_connection"]["export_limit_kw"] = None
         with self.assertRaisesRegex(ValueError, "both|Both"):
+            compile_configuration(context, policy)
+
+    def test_meter_requires_verified_boundary_and_aggregation(self):
+        for changed in ({"measurement_scope": "connection"}, {"measurement_phase": "L2"},
+                        {"measurement_scope": None}, {"measurement_kind": "uncontrolled_load"}):
+            with self.subTest(changed):
+                context, policy = example()
+                context["channels"][-1].update(changed)
+                with self.assertRaisesRegex(ValueError, "Meter scope"):
+                    compile_configuration(context, policy)
+
+    def test_kw_factor_requires_verified_direction_and_unit(self):
+        for factor in (0.1, -1):
+            with self.subTest(factor=factor):
+                context, policy = example()
+                policy["limits"][0]["terms"][0]["factor"] = factor
+                with self.assertRaisesRegex(ValueError, "installation direction"):
+                    compile_configuration(context, policy)
+        context, policy = example()
+        for channel in context["channels"][:2]:
+            channel["meaning"]["unit"] = "W"
+        with self.assertRaisesRegex(ValueError, "electrical contribution"):
+            compile_configuration(context, policy)
+
+    def test_multiphase_device_requires_verified_per_phase_control(self):
+        context, policy = example()
+        context["equipment"][0]["phases"] = ["L1", "L2"]
+        with self.assertRaisesRegex(ValueError, "Multi-phase action"):
+            compile_configuration(context, policy)
+
+    def test_two_channels_must_not_share_an_actuator(self):
+        context, policy = example()
+        context["channels"][2]["actuator_reference"] = context["channels"][0]["actuator_reference"]
+        with self.assertRaisesRegex(ValueError, "share actuator"):
             compile_configuration(context, policy)
 
     def test_write_access_cannot_come_from_policy(self):

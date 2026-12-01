@@ -53,6 +53,24 @@ class Envelope:
             return Interval(min(ZERO, lower - term.current.upper), max(ZERO, upper - term.current.lower))
         return Interval(min(term.current.lower, lower), max(term.current.upper, upper))
 
+    def before_command(self, key):
+        return Interval(ZERO, ZERO) if self.relative_to_current else self.terms[key].current
+
+    def initial_totals(self):
+        parts = [self.before_command(key) for key in self.terms]
+        return Interval(self.baseline.lower + sum(part.lower for part in parts),
+                        self.baseline.upper + sum(part.upper for part in parts))
+
+    def initial_violation(self):
+        total = self.initial_totals()
+        if self.upper is not None and total.lower > self.upper:
+            return Reason(code="existing_state_above_upper", rule_id=self.rule_id)
+        if self.lower is not None and total.upper < self.lower:
+            return Reason(code="existing_state_below_lower", rule_id=self.rule_id)
+        if self.violation(total) is not None:
+            return Reason(code="existing_state_uncertain", rule_id=self.rule_id)
+        return None
+
     def totals(self, values):
         lower, upper = self.baseline.lower, self.baseline.upper
         for key in self.terms:
@@ -215,6 +233,9 @@ class Engine:
         reasons.extend(violations)
         corrected = goal
         if violations:
+            initial = [reason for rule in envelopes if (reason := rule.initial_violation()) is not None]
+            if initial:
+                return self._blocked(original, [*reasons, *initial, Reason(code="no_verified_transition")])
             corrected = self._project(envelopes, goal, states)
             if corrected is None:
                 return self._blocked(original, [*reasons, Reason(code="no_verified_transition")])
@@ -261,32 +282,36 @@ class Engine:
         return [violation for rule in envelopes if (violation := rule.violation(rule.totals(values))) is not None]
 
     def _project(self, envelopes, goal, states):
-        # Start from a verified hold point; move one coordinate at a time within all limits.
-        ticks = {key: self.grids[key].tick((state.lower + state.upper) / 2) for key, state in states.items()}
-        values = self._values(ticks)
-        summaries = {rule.rule_id: rule.totals(values) for rule in envelopes}
-        if any(rule.violation(summaries[rule.rule_id]) for rule in envelopes):
-            return None
-        for key, grid in self.grids.items():
-            lower, upper = sorted((ticks[key], goal[key]))
-            remainders = []
-            for rule in envelopes:
-                if key not in rule.terms:
-                    continue
-                total = summaries[rule.rule_id]
-                old = rule.contribution(key, values[key])
-                remaining = Interval(total.lower - old.lower, total.upper - old.upper)
-                minimum, maximum = rule.headroom_ticks(key, remaining, grid.quantum)
-                if minimum is not None:
-                    lower = max(lower, minimum)
-                if maximum is not None:
-                    upper = min(upper, maximum)
-                remainders.append((rule, remaining))
-            if lower > upper:
-                return None
-            ticks[key] = max(lower, min(upper, goal[key]))
-            values[key] = grid.quantum * ticks[key]
-            for rule, remaining in remainders:
-                part = rule.contribution(key, values[key])
-                summaries[rule.rule_id] = Interval(remaining.lower + part.lower, remaining.upper + part.upper)
+        # Insert a representable hold for each channel without rounding across a limit.
+        # Channels still awaiting a hold contribute only their measured old state.
+        holds = {key: self.grids[key].tick((state.lower + state.upper) / 2) for key, state in states.items()}
+        ticks = {}
+        values = {}
+        summaries = {rule.rule_id: rule.initial_totals() for rule in envelopes}
+        for targets in (holds, goal):
+            for key, grid in self.grids.items():
+                if key in ticks:
+                    lower, upper = sorted((ticks[key], targets[key]))
+                else:
+                    lower, upper = grid.lower, grid.upper
+                remainders = []
+                for rule in envelopes:
+                    if key not in rule.terms:
+                        continue
+                    total = summaries[rule.rule_id]
+                    old = rule.contribution(key, values[key]) if key in values else rule.before_command(key)
+                    remaining = Interval(total.lower - old.lower, total.upper - old.upper)
+                    minimum, maximum = rule.headroom_ticks(key, remaining, grid.quantum)
+                    if minimum is not None:
+                        lower = max(lower, minimum)
+                    if maximum is not None:
+                        upper = min(upper, maximum)
+                    remainders.append((rule, remaining))
+                if lower > upper:
+                    return None
+                ticks[key] = max(lower, min(upper, targets[key]))
+                values[key] = grid.quantum * ticks[key]
+                for rule, remaining in remainders:
+                    part = rule.contribution(key, values[key])
+                    summaries[rule.rule_id] = Interval(remaining.lower + part.lower, remaining.upper + part.upper)
         return ticks

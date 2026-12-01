@@ -113,7 +113,9 @@
         "value_type": "number",
         "value_semantics": "instantaneous",
         "positive_direction": "import"
-      }
+      },
+      "measurement_scope": "connection",
+      "measurement_kind": "net_meter"
     },
     {
       "channel_id": "grid.l1.power",
@@ -126,7 +128,10 @@
         "value_type": "number",
         "value_semantics": "instantaneous",
         "positive_direction": "import"
-      }
+      },
+      "measurement_scope": "phase",
+      "measurement_kind": "net_meter",
+      "measurement_phase": "L1"
     }
   ],
   "aggregate_limits": [],
