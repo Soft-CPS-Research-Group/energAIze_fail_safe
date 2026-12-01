@@ -44,6 +44,8 @@ class Bounds(Contract):
 
 
 class ObservationRule(Contract):
+    source_entity: Name | None = None
+    source_parameter: Name | None = None
     observation_id: Name
     source_id: Name
     unit: Unit
@@ -154,6 +156,8 @@ class Action(Contract):
 
 
 class Observation(Contract):
+    source_entity: Name | None = None
+    source_parameter: Name | None = None
     observation_id: Name
     source_id: Name
     unit: Unit

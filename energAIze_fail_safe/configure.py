@@ -114,7 +114,15 @@ def compile_configuration(context, policy):
                 or meaning["value_semantics"] not in {"instantaneous", "state"}
                 or meaning["positive_direction"] in {"unknown", "unspecified"}):
             raise ValueError(f"Runtime has no readable instantaneous scalar channel {binding['observation_id']}")
-        observations.append(with_authority(binding, unit=meaning["unit"]))
+        path = channel.get("message_path")
+        entity = parameter = None
+        if path is not None:
+            if not (isinstance(path, list) and len(path) == 7 and path[0] == "entities"
+                    and path[2] == "parameters" and path[4:] == ["final_values", "0", "value"]):
+                raise ValueError(f"Unverified Percepta observation path for {channel['channel_id']}")
+            entity, parameter = path[1], path[3]
+        observations.append(with_authority(binding, unit=meaning["unit"], source_entity=entity,
+                                           source_parameter=parameter))
     configured_phases = {phase for action in actions for phase in action["phases"]}
     covered = set()
     for binding in policy["limits"]:

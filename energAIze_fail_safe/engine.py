@@ -128,7 +128,9 @@ class Evidence:
             code = "observation_invalid"
             if sample.quality == "missing":
                 code = "observation_missing"
-            elif sample.quality == "invalid" or (sample.unit, sample.source_id) != (rule.unit, rule.source_id):
+            elif sample.quality == "invalid" or (
+                    sample.unit, sample.source_id, sample.source_entity, sample.source_parameter
+            ) != (rule.unit, rule.source_id, rule.source_entity, rule.source_parameter):
                 pass
             elif sample.observed_at > self.now:
                 code = "observation_in_future"
