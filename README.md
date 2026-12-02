@@ -20,6 +20,8 @@ The request identifies the cycle and dispatch deadline, the expected configurati
 
 ## Configuration and deployment
 
+The [standalone observation fixture](examples/softcps_observe/README.md) reinstalls the synthetic SoftCPS pilot with the pinned v0.2.0 image and an operator-supplied identity.
+
 The Runtime owns the verified installation snapshot and applies its revisions at deployment. The [policy example](examples/policy.json) adds the Percepta observation bindings, age and skew budgets, equipment settling time, uncertainty, optional conservative intervals and a fixed correction order. The compiler takes writable channels, equipment and phase membership, bounds, precision, and electrical limit values from the [installation snapshot](examples/installation.json). Physical limits supplied as policy overrides are rejected. Only reviewed operators prepare and mount the resulting snapshot. Compile updates into a separate candidate file. Apply them by recreating the service with the same state volume.
 
 ```sh

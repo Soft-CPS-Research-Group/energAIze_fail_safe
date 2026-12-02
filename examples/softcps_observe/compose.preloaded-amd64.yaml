@@ -1,0 +1,5 @@
+# Config ID for linux/amd64 in the v0.2.0 index pinned by compose.yaml.
+services:
+  fail-safe:
+    image: sha256:1f64ae2a1e837762c913f111a2cc2fa1fed58b2eee7ee1e125498734aaee11e5
+    pull_policy: never

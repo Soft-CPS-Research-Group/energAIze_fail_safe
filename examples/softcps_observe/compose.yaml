@@ -1,0 +1,46 @@
+name: softcps-inference-pilot
+services:
+  fail-safe:
+    image: &release calof/energaize-fail-safe@sha256:7ed7596c8aff725988008644f5d21e1054e8a6309ef6e36d53147fc46d6f9bec
+    container_name: ${COMPOSE_PROJECT_NAME}-fail-safe
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    labels:
+      org.energaize.release-image: *release
+      org.energaize.scope: ${FAIL_SAFE_SCOPE_LABEL:?Set the synthetic fixture label}
+    networks:
+      pilot:
+        aliases:
+          - ${FAIL_SAFE_NETWORK_ALIAS:?Set the fixture network alias}
+    volumes:
+      - type: bind
+        source: ${FAIL_SAFE_RELEASE_DIR:?Set the absolute rendered release directory}/installation.json
+        target: /etc/energaize/installation.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FAIL_SAFE_RELEASE_DIR}/policy.json
+        target: /etc/energaize/policy.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FAIL_SAFE_RELEASE_DIR}/fail-safe.json
+        target: /etc/energaize/fail-safe.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FAIL_SAFE_TOKEN_FILE:?Set the existing credential path}
+        target: /run/secrets/fail-safe-token
+        read_only: true
+        bind: {create_host_path: false}
+      - state:/var/lib/energaize/fail-safe
+volumes:
+  state:
+    external: true
+    name: ${FAIL_SAFE_STATE_VOLUME:?Set the existing dedicated journal volume}
+networks:
+  pilot:
+    external: true
+    name: ${FAIL_SAFE_NETWORK:?Set the private network}

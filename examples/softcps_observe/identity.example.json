@@ -1,0 +1,8 @@
+{
+  "site_id": "example-site",
+  "community_id": "example-community",
+  "context_revision": "example-context-1",
+  "percepta_revision": "example-applied-1",
+  "protection_domain_id": "example-grid",
+  "rules_revision": "example-rules-1"
+}
