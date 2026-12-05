@@ -1,6 +1,8 @@
 # EnergAIze fail-safe
 
-Independent CPU service for Percepta's pre-dispatch check. Percepta sends the selected primary or fallback proposal and receives the result on the same HTTP call. Percepta retains every optimiser proposal, dispatches the command and forwards proposals, evaluations, interventions and acknowledgements to Telemetry.
+Independent CPU service for Percepta's pre-dispatch check. Percepta sends the selected primary or fallback proposal and receives the result on the same HTTP call. Percepta owns dispatch, and its integration is responsible for preserving proposals, evaluations, interventions and acknowledgements and forwarding operational evidence to Telemetry.
+
+The [agent guide](AGENTS.md) maps the service, compiler, journal and deployment boundaries to their regression tests.
 
 ## Percepta integration
 
@@ -8,27 +10,38 @@ Independent CPU service for Percepta's pre-dispatch check. Percepta sends the se
 - `GET /v1/configuration` uses the same credential and returns the installation, protection domain, active context revision, rules revision and mode. The OpenAPI schema at `/openapi.json` describes all request and response fields. `GET /readyz` checks the loaded instance and its state store.
 - Use a private network. For a remote hop, terminate TLS at a private ingress. Rotate the credential through deployment and keep it in a separately mounted file.
 
-The request identifies the cycle and dispatch deadline, the expected configuration revisions, the original proposal and its origin, and the current observations. Send the actual sampling timestamp with a time-zone offset, plus source ID, channel ID, units and quality. Use `missing` or omit the observation when unavailable. A reused reading retains its original sample timestamp. See [the synthetic request builder](examples/probe.py) for a complete payload.
+The request identifies the cycle and dispatch deadline, the expected configuration revisions, the original proposal and its origin, and the current observations. Send the actual `observed_at` sampling timestamp with a time-zone offset, plus `observation_id`, `source_id`, `unit` and `quality`. Include the bound `source_entity` and `source_parameter` when the policy specifies them. Use `quality: "missing"` with `value: null`, or omit the observation when unavailable. A reused reading retains its original sample timestamp. See [the synthetic request builder](examples/probe.py) for a complete payload.
 
 | Mode | Response | Percepta uses |
 | --- | --- | --- |
 | `enforce` | `passed`, `corrected` or `blocked` | For `passed` and `corrected`, check the cycle, proposal and revisions, require `verified` and `dispatch_authorized`, and send the `effective_actions` once before `valid_until`. For `blocked`, omit the new command. |
-| `observe` | `passed`, `would_correct` or `would_block` | The existing authorised path keeps the original actions. `hypothetical_actions` holds a verifiable correction when available. |
-| `off` | `off` | The existing authorised path keeps its original actions. The result records that checks were skipped. |
+| `observe` | `passed`, `would_correct` or `would_block` | Record the verdict. `effective_actions` echoes the proposal and `hypothetical_actions` holds a verifiable correction when available. |
+| `off` | `off` | Record that checks were skipped. `effective_actions` echoes the proposal. |
 
-`original` is retained in each successful evaluation response. `event` is present for corrections, blocks and their hypothetical counterparts. The same request can be retried while valid and returns the same evaluation and event IDs. Percepta still needs duplicate-command protection for a retried evaluation. `401` identifies failed authentication, `404` a different scope, `409` a revision, identity or ordering conflict, `410` an expired window, `413` an oversized request, `422` invalid input and `503` unavailable state. A timeout, an omitted call in a latency experiment and `off` are distinct events in the caller. In `enforce`, a transport failure or rejected request leaves the cycle without a new command. Percepta must record that outcome and use the agreed policy for the last setpoint.
+Both passive modes return `dispatch_authorized=false`. When installed, Percepta's
+reviewed dispatcher (`app/core/decision_dispatching/reviewed_dispatch.py`) records
+the verdict and returns an empty dispatch vector in these modes. Use the reviewed
+[Runtime supervision workflow](https://github.com/Soft-CPS-Research-Group/bounded-context-be/blob/main/docs/percepta/deployment-workspace.md#site-supervision)
+to verify which integration and revisions are installed.
+
+`original` is retained in each successful evaluation response. `event` is present for corrections, blocks and their hypothetical counterparts. A matching retry of the latest eligible cycle returns the same evaluation and event IDs. The current lease can shorten its `valid_until`. Percepta still needs duplicate-command protection for a retried evaluation. `401` identifies failed authentication, `404` a different scope, `409` a revision, identity or ordering conflict, `410` an expired window, `413` an oversized request and `422` invalid input. A `503` can report `state_unavailable` or `authorization_lease_unavailable`.
+
+A failed initial evaluation prevents an `enforce` send. If authority expires during dispatch, earlier actions may already have reached the gateway. A later provider timeout leaves delivery uncertain. The reviewed Percepta dispatcher tracks attempts in a separate ledger. Record the outcome and use the agreed policy for the last setpoint. Keep those events distinct from an omitted evaluation or `off`.
 
 ## Configuration and deployment
 
 The [standalone observation fixture](examples/softcps_observe/README.md) reinstalls the synthetic SoftCPS pilot with the pinned v0.2.0 image and an operator-supplied identity.
+The [Runtime observe drill](https://github.com/Soft-CPS-Research-Group/bounded-context-be/blob/main/docs/development/OPERATIONS.md#ensaio-gerido-do-fail-safe-em-observe) uses a separate, instance-bound [fixture generator](examples/managed_observe_pilot.py).
 
-The Runtime owns the verified installation snapshot and applies its revisions at deployment. The [policy example](examples/policy.json) adds the Percepta observation bindings, age and skew budgets, equipment settling time, uncertainty, optional conservative intervals and a fixed correction order. The compiler takes writable channels, equipment and phase membership, bounds, precision, and electrical limit values from the [installation snapshot](examples/installation.json). Physical limits supplied as policy overrides are rejected. Only reviewed operators prepare and mount the resulting snapshot. Compile updates into a separate candidate file. Apply them by recreating the service with the same state volume.
+The Runtime owns the verified installation snapshot and applies its revisions at deployment. The [policy example](examples/policy.json) adds the Percepta observation bindings, age and skew budgets, equipment settling time, uncertainty, optional conservative intervals and a fixed correction order. The compiler takes writable channels, equipment and phase membership, bounds, precision, and electrical limit values from the [installation snapshot](examples/installation.json). Physical limits supplied as policy overrides are rejected. For standalone updates, compile a separate candidate file, review it and recreate the service with the same state volume.
+
+To inspect compilation from the repository root with synthetic inputs:
 
 ```sh
-python3 -m venv .venv
+python3.12 -m venv .venv
 . .venv/bin/activate
-pip install -r requirements.txt
-python -m energAIze_fail_safe.configure installation.json policy.json > fail-safe.json
+python -m pip install -r requirements.txt
+python -m energAIze_fail_safe.configure examples/installation.json examples/policy.json
 ```
 
 The image can also compile a snapshot on machines without a Python environment. Mount the two input files as read-only and run the compiler as the entrypoint:
@@ -72,9 +85,13 @@ mv "$FAIL_SAFE_AUTHORITY_DIR/candidate" "$FAIL_SAFE_AUTHORITY_DIR/lease.json"
 docker compose -p fail-safe-domain-a up -d --wait
 ```
 
-The two commissioning steps apply to `enforce`. A preserved volume retains its approval across restarts. Stop the service and verify the volume before explicitly commissioning an existing journal during the upgrade. `observe` and `off` can start with an empty volume and lease directory. In managed deployments Runtime supplies the active installation lease. Standalone enforcement reads `FAIL_SAFE_LEASE_FILE` on each evaluation. The standalone authority must verify the site and both revisions before renewing, then atomically replace `lease.json` in the mounted directory. A lease lasts at most 120 seconds. Remove it to withdraw authority. Each enforced response expires by the current lease deadline, including cached replies. Percepta must recheck the authority at dispatch, including retries. A state volume belongs to one site and protection domain; exclusivity across hosts is the deployment owner's responsibility.
+The two commissioning steps apply to standalone `enforce`. A preserved volume retains its approval across restarts. Stop the service and verify the volume before explicitly commissioning an existing journal during the upgrade. `observe` and `off` can start with an empty volume and lease directory. Standalone enforcement reads `FAIL_SAFE_LEASE_FILE` on each evaluation. The standalone authority must verify the site and both revisions before renewing, then atomically replace `lease.json` in the mounted directory. A lease lasts at most 120 seconds. Remove it to withdraw standalone authority. Each enforced response expires by the current lease deadline, including cached replies. Percepta must recheck the authority at dispatch, including retries. A state volume belongs to one site and protection domain; exclusivity across hosts is the deployment owner's responsibility.
 
-The mounted config and credential must be readable by container user `10001`, and the host directory containing the credential should be restricted. Generate a different 24–256 character ASCII token for each domain. The template publishes to loopback. For Percepta on a different container or host, deployment provides the private network or private ingress and a routable origin. Use the same image for each instance. To run directly on Linux, set the same config and token variables plus `FAIL_SAFE_STATE` to a SQLite file inside a writable, persistent directory, then run one worker:
+For a managed instance, the [Runtime-managed runner](https://github.com/Soft-CPS-Research-Group/bounded-context-be/blob/main/Runtime_Management_Context/app/fail_safe_runner.py) uses the site ID as the protection domain, recompiles a fresh installation snapshot for its instance and supplies the authority deadline. Use the [reviewed Runtime rollout](https://github.com/Soft-CPS-Research-Group/bounded-context-be/blob/main/docs/percepta/deployment-workspace.md#site-supervision) and its `/deploymentz` evidence for applied mode and revisions. Follow that rollout for managed journal commissioning.
+
+The mounted config, credential and lease must be readable by container user `10001`, with permission to traverse the mounted authority directory. Restrict the host directory containing the credential. Generate a different 24–256 character printable ASCII token without whitespace for each domain. The template publishes to loopback. For Percepta on a different container or host, deployment provides the private network or private ingress and a routable origin. Use the same image for each instance.
+
+To run directly on Linux, set the config and token file variables and point `FAIL_SAFE_STATE` to a SQLite file in a writable, persistent directory. For `enforce`, commission that state path once with `python -m energAIze_fail_safe.journal "$FAIL_SAFE_STATE" SITE_ID DOMAIN_ID` under the same review and quiescence conditions as Compose. Set `FAIL_SAFE_LEASE_FILE` to the host path of the current reviewed lease and keep it renewed. Enforcement readiness requires both an active lease and usable journal state. Run one worker:
 
 ```sh
 python -m uvicorn energAIze_fail_safe.api:create_app --factory --host 127.0.0.1 --port 8080 --workers 1
@@ -82,7 +99,7 @@ python -m uvicorn energAIze_fail_safe.api:create_app --factory --host 127.0.0.1 
 
 Only the most recent cycle can return a cached receipt. A superseded retry returns `409 cycle_superseded`. A journal write failure marks readiness degraded until a durable write probe succeeds; `duration_ms` measures server decision preparation up to result construction. The successful response’s `Server-Timing` header includes journal commit and the final authority check. Measure HTTP round-trip latency at the caller for deadline sizing.
 
-SQLite keeps short-lived retry receipts and the latest dispatch fence across restarts. Operational records travel through Percepta and Telemetry. The service has no equipment, broker or Mongo credentials. Its readiness covers local state and configuration. Runtime still needs to check the Percepta-to-supervisor route and the physical deployment evidence before enabling `enforce`.
+SQLite keeps short-lived retry receipts and the latest dispatch fence across restarts. Runtime's fail-safe history can read the supervisor journal and, when provisioned, a separate gateway receipt backup. Verify Telemetry delivery in the caller integration. The service has no equipment, broker or Mongo credentials. Its readiness covers local state and configuration, including active authority for `enforce`. Runtime still needs to check the Percepta-to-supervisor route and the physical deployment evidence before enabling `enforce`.
 
 ## Verification model
 
@@ -101,6 +118,7 @@ An enforced authorization reserves the domain through the latest dispatch time a
 ```sh
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
+docker build -t energai-ze/fail-safe:dev .
 examples/smoke_docker.sh
 ```
 
